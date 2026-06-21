@@ -24,6 +24,7 @@
 package com.apptasticsoftware.rssreader;
 
 import com.apptasticsoftware.rssreader.filter.FeedFilter;
+import com.apptasticsoftware.rssreader.filter.ItemFilter;
 import com.apptasticsoftware.rssreader.internal.*;
 import com.apptasticsoftware.rssreader.internal.stream.AutoCloseStream;
 import com.apptasticsoftware.rssreader.util.Default;
@@ -74,6 +75,7 @@ public abstract class AbstractRssReader<C extends Channel, I extends Item> {
     protected DateTimeParser dateTimeParser = Default.getDateTimeParser();
     private String userAgent = "";
     private List<FeedFilter> feedFilters;
+    private List<ItemFilter> itemFilters;
     private Duration connectionTimeout = Duration.ofSeconds(25);
     private Duration requestTimeout = Duration.ofSeconds(25);
     private Duration readTimeout = Duration.ofSeconds(25);
@@ -342,6 +344,18 @@ public abstract class AbstractRssReader<C extends Channel, I extends Item> {
     }
 
     /**
+     * Adds an item filter to filter items after parsing.
+     * @return updated RSSReader.
+     */
+    public AbstractRssReader<C, I> addItemFilter(ItemFilter itemFilter) {
+        if (itemFilters == null) {
+            itemFilters = new ArrayList<>();
+        }
+        itemFilters.add(itemFilter);
+        return this;
+    }
+
+    /**
      * Adds an http header to the http client.
      * @param key the key name of the header.
      * @param value the value of the header.
@@ -555,7 +569,16 @@ public abstract class AbstractRssReader<C extends Channel, I extends Item> {
         inputStream = new BufferedInputStream(inputStream);
         removeBadData(inputStream);
         var itemIterator = new RssItemIterator(source, inputStream);
-        return AutoCloseStream.of(StreamUtil.asStream(itemIterator).onClose(itemIterator::close));
+        var stream = StreamUtil.asStream(itemIterator).onClose(itemIterator::close);
+        return AutoCloseStream.of(applyItemFilters(stream));
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T extends Item> Stream<T> applyItemFilters(Stream<T> stream) {
+        for (ItemFilter filter : Optional.ofNullable(itemFilters).orElse(List.of())) {
+            stream = stream.filter(i -> filter.test(i));
+        }
+        return stream;
     }
 
     /**
@@ -630,7 +653,8 @@ public abstract class AbstractRssReader<C extends Channel, I extends Item> {
                 inputStream = new BufferedInputStream(inputStream);
                 removeBadData(inputStream);
                 var itemIterator = new RssItemIterator(response.uri().toString(), inputStream);
-                return AutoCloseStream.of(StreamUtil.asStream(itemIterator).onClose(itemIterator::close));
+                var stream = StreamUtil.asStream(itemIterator).onClose(itemIterator::close);
+                return AutoCloseStream.of(applyItemFilters(stream));
             } catch (IOException e) {
                 throw new CompletionException(e);
             }
